@@ -1,0 +1,131 @@
+name: cloudpulse
+
+x-service-env: &otel-env
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+
+services:
+  # ------------------------------------------------------------- platform
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    environment:
+      API_KEY: ${API_KEY}
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      PROMETHEUS_URL: http://prometheus:9090
+      LOKI_URL: http://loki:3100
+      JAEGER_URL: http://jaeger:16686
+      PROMETHEUS_SD_FILE: /prom-targets/registered.json
+      AUTO_REGISTER_DEMO: "true"
+      ALERT_EVAL_INTERVAL_SECONDS: ${ALERT_EVAL_INTERVAL_SECONDS:-30}
+      DEFAULT_CPU_THRESHOLD: ${DEFAULT_CPU_THRESHOLD:-80}
+      DEFAULT_MEMORY_THRESHOLD: ${DEFAULT_MEMORY_THRESHOLD:-85}
+      DEFAULT_ERROR_RATE_THRESHOLD: ${DEFAULT_ERROR_RATE_THRESHOLD:-5}
+      DEFAULT_RESPONSE_TIME_THRESHOLD: ${DEFAULT_RESPONSE_TIME_THRESHOLD:-2}
+    volumes: [prom_targets:/prom-targets]
+    depends_on:
+      postgres: { condition: service_healthy }
+    ports: ["8000:8000"]
+
+  frontend:
+    build: { context: ./frontend }
+    environment:
+      API_KEY: ${API_KEY}
+      BACKEND_HOST: backend
+    depends_on: [backend]
+    ports: ["3000:80"]
+
+  # ------------------------------------------------------------- observability stack
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prom_targets:/etc/prometheus/targets
+      - promdata:/prometheus
+    ports: ["9090:9090"]
+
+  loki:
+    image: grafana/loki:3.2.0
+    command: -config.file=/etc/loki/loki-config.yml
+    volumes:
+      - ./loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - lokidata:/loki
+    ports: ["3100:3100"]
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports: ["16686:16686"]
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.110.0
+    command: ["--config=/etc/otelcol/config.yml"]
+    volumes: ["./otel-collector/otel-collector-config.yml:/etc/otelcol/config.yml:ro"]
+    depends_on: [jaeger, loki]
+    ports: ["4317:4317", "4318:4318"]
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    depends_on: [prometheus, loki, jaeger]
+    ports: ["3001:3000"]
+
+  # ------------------------------------------------------------- sample microservices
+  user-service:
+    build: { context: ., dockerfile: services/user-service/Dockerfile }
+    environment:
+      <<: *otel-env
+      ERROR_RATE: ${USER_ERROR_RATE:-0.03}
+      SLOW_RATE: ${USER_SLOW_RATE:-0.05}
+    mem_limit: 256m
+    depends_on: [otel-collector]
+    ports: ["8001:8001"]
+
+  payment-service:
+    build: { context: ., dockerfile: services/payment-service/Dockerfile }
+    environment:
+      <<: *otel-env
+      ERROR_RATE: ${PAYMENT_ERROR_RATE:-0.08}
+      SLOW_RATE: ${PAYMENT_SLOW_RATE:-0.10}
+    mem_limit: 256m
+    depends_on: [otel-collector]
+    ports: ["8003:8003"]
+
+  order-service:
+    build: { context: ., dockerfile: services/order-service/Dockerfile }
+    environment:
+      <<: *otel-env
+      USER_SERVICE_URL: http://user-service:8001
+      PAYMENT_SERVICE_URL: http://payment-service:8003
+    mem_limit: 256m
+    depends_on: [user-service, payment-service, otel-collector]
+    ports: ["8002:8002"]
+
+volumes:
+  pgdata:
+  promdata:
+  lokidata:
+  grafanadata:
+  prom_targets:

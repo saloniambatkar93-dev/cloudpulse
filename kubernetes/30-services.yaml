@@ -1,0 +1,146 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: user-service
+  namespace: cloudpulse
+  labels: {app: user-service}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: user-service}
+  template:
+    metadata:
+      labels: {app: user-service}
+    spec:
+      containers:
+      - name: user-service
+        image: cloudpulse/user-service:latest
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8001
+        env:
+        - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector:4318"}
+        - {name: ERROR_RATE, value: "0.03"}
+        - {name: SLOW_RATE, value: "0.05"}
+        readinessProbe:
+          httpGet: {path: /health, port: 8001}
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        livenessProbe:
+          httpGet: {path: /health, port: 8001}
+          initialDelaySeconds: 20
+          periodSeconds: 20
+          failureThreshold: 3
+        resources:
+          requests: {cpu: 50m, memory: 96Mi}
+          limits: {cpu: 250m, memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: user-service
+  namespace: cloudpulse
+spec:
+  type: ClusterIP
+  selector: {app: user-service}
+  ports:
+  - port: 8001
+    targetPort: 8001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment-service
+  namespace: cloudpulse
+  labels: {app: payment-service}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: payment-service}
+  template:
+    metadata:
+      labels: {app: payment-service}
+    spec:
+      containers:
+      - name: payment-service
+        image: cloudpulse/payment-service:latest
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8003
+        env:
+        - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector:4318"}
+        - {name: ERROR_RATE, value: "0.08"}
+        - {name: SLOW_RATE, value: "0.10"}
+        readinessProbe:
+          httpGet: {path: /health, port: 8003}
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        livenessProbe:
+          httpGet: {path: /health, port: 8003}
+          initialDelaySeconds: 20
+          periodSeconds: 20
+          failureThreshold: 3
+        resources:
+          requests: {cpu: 50m, memory: 96Mi}
+          limits: {cpu: 250m, memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payment-service
+  namespace: cloudpulse
+spec:
+  type: ClusterIP
+  selector: {app: payment-service}
+  ports:
+  - port: 8003
+    targetPort: 8003
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-service
+  namespace: cloudpulse
+  labels: {app: order-service}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: order-service}
+  template:
+    metadata:
+      labels: {app: order-service}
+    spec:
+      containers:
+      - name: order-service
+        image: cloudpulse/order-service:latest
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8002
+        env:
+        - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector:4318"}
+        - {name: USER_SERVICE_URL, value: "http://user-service:8001"}
+        - {name: PAYMENT_SERVICE_URL, value: "http://payment-service:8003"}
+        readinessProbe:
+          httpGet: {path: /health, port: 8002}
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        livenessProbe:
+          httpGet: {path: /health, port: 8002}
+          initialDelaySeconds: 20
+          periodSeconds: 20
+          failureThreshold: 3
+        resources:
+          requests: {cpu: 50m, memory: 96Mi}
+          limits: {cpu: 250m, memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: order-service
+  namespace: cloudpulse
+spec:
+  type: ClusterIP
+  selector: {app: order-service}
+  ports:
+  - port: 8002
+    targetPort: 8002

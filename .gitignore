@@ -1,0 +1,23 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+*.db
+node_modules/
+frontend/dist/
+.vscode/*
+!.vscode/settings.json
+.DS_Store
+kubernetes/secrets.yaml
+
+# Python build artifacts
+build/
+dist/
+*.egg-info/
+
+# Environment and secrets
+.env.*
+!.env.example
